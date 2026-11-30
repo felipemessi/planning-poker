@@ -22,7 +22,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   try {
     const out = await mutate(id, (s) => {
       const isFac = !!facToken && facToken === s.facilitatorToken;
-      const me = partToken ? s.participants.find((p) => p.token === partToken) : undefined;
+      const me =
+        (partToken ? s.participants.find((p) => p.token === partToken) : undefined) ??
+        (isFac ? s.participants.find((p) => p.id === s.facilitatorPid) : undefined);
       extra = {};
       apply(s, b, isFac, me, partToken, (e) => (extra = e));
     });
@@ -32,6 +34,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (e instanceof Fail) return NextResponse.json({ error: e.message }, { status: e.status });
     throw e;
   }
+}
+
+function parentOf(b: Body): { parent?: { key?: string; title?: string } } {
+  const key = String(b.parentKey ?? "").trim();
+  const title = String(b.parentTitle ?? "").trim();
+  return key || title ? { parent: { ...(key ? { key } : {}), ...(title ? { title } : {}) } } : {};
 }
 
 class Fail extends Error {
@@ -83,6 +91,24 @@ function apply(
         case "setName":
           s.name = String(b.name).trim() || s.name;
           break;
+        case "setFacilitatorVotes": {
+          const current = s.participants.find((p) => p.id === s.facilitatorPid);
+          if (b.enabled) {
+            const name = String(b.name ?? "").trim() || "Agilista";
+            if (current) current.name = name;
+            else {
+              const pid = randomUUID();
+              // token aleatório e nunca enviado: impede que um convidado "assuma" este nome
+              s.participants.push({ id: pid, name, token: randomBytes(16).toString("hex") });
+              s.facilitatorPid = pid;
+            }
+          } else if (current) {
+            s.participants = s.participants.filter((p) => p.id !== current.id);
+            if (s.round) delete s.round.votes[current.id];
+            s.facilitatorPid = undefined;
+          }
+          break;
+        }
         case "addParticipant": {
           const name = String(b.name ?? "").trim();
           if (name) s.participants.push({ id: randomUUID(), name });
@@ -90,6 +116,7 @@ function apply(
         }
         case "removeParticipant":
           s.participants = s.participants.filter((p) => p.id !== b.id);
+          if (s.facilitatorPid === b.id) s.facilitatorPid = undefined;
           if (s.round) delete s.round.votes[b.id];
           break;
         case "releaseParticipant": {
@@ -105,6 +132,7 @@ function apply(
             key: String(b.key ?? "").trim() || undefined,
             title,
             description: String(b.description ?? "").trim(),
+            ...parentOf(b),
             status: "pending",
           });
           break;
@@ -127,6 +155,7 @@ function apply(
           if (typeof b.title === "string" && b.title.trim()) it.title = b.title.trim();
           if (typeof b.description === "string") it.description = b.description;
           if (typeof b.key === "string") it.key = b.key.trim() || undefined;
+          if ("parentKey" in b || "parentTitle" in b) it.parent = parentOf(b).parent;
           break;
         }
         case "removeItem":

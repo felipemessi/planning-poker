@@ -79,6 +79,8 @@ export function toView(s: Session, facToken?: string | null, partToken?: string 
   const isFac = !!facToken && facToken === s.facilitatorToken;
   const meP = !isFac && partToken ? s.participants.find((p) => p.token === partToken) : undefined;
   const role = isFac ? "facilitator" : meP ? "participant" : "guest";
+  // quem vota nesta requisição: participante logado, ou o agilista se ele optou por votar
+  const voter = isFac ? s.participants.find((p) => p.id === s.facilitatorPid) : meP;
   const r = s.round;
 
   const items: ViewItem[] = s.items.map(({ result, ...it }) => {
@@ -99,7 +101,7 @@ export function toView(s: Session, facToken?: string | null, partToken?: string 
         average: result.average,
         median: result.median,
         votes,
-        myVote: meP ? result.votes[meP.id] : undefined,
+        myVote: voter ? result.votes[voter.id] : undefined,
       },
     };
   });
@@ -108,7 +110,7 @@ export function toView(s: Session, facToken?: string | null, partToken?: string 
     id: s.id,
     name: s.name,
     role,
-    me: meP?.id,
+    me: voter?.id,
     scores: s.scores,
     items,
     participants: s.participants.map((p) => ({
@@ -123,7 +125,7 @@ export function toView(s: Session, facToken?: string | null, partToken?: string 
       anonymous: r.anonymous,
       votedCount: Object.keys(r.votes).length,
       total: s.participants.length,
-      myVote: meP ? r.votes[meP.id] : undefined,
+      myVote: voter ? r.votes[voter.id] : undefined,
     },
   };
 }

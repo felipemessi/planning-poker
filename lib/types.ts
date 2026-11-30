@@ -13,6 +13,7 @@ export interface Item {
   key?: string;
   title: string;
   description: string;
+  parent?: { key?: string; title?: string };
   status: ItemStatus;
   estimate?: string;
   result?: Result;
@@ -35,6 +36,8 @@ export interface Session {
   name: string;
   facilitatorToken: string;
   passwordHash: string;
+  /** participant id of the facilitator when they also vote */
+  facilitatorPid?: string;
   scores: string[];
   items: Item[];
   participants: Participant[];

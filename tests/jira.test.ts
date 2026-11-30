@@ -28,3 +28,15 @@ describe("parseJira", () => {
     expect(r).toEqual([{ key: "C-1", title: "ok", description: "" }]);
   });
 });
+
+describe("parent", () => {
+  it("extrai o parent do Jira (chave e título)", () => {
+    const r = parseJira({ issues: [{ key: "A-5", fields: { summary: "Filho", parent: { key: "A-1", fields: { summary: "Épico" } } } }] });
+    expect(r[0].parent).toEqual({ key: "A-1", title: "Épico" });
+  });
+  it("aceita parent simples (string/objeto) e omite quando ausente", () => {
+    expect(parseJira([{ title: "x", parent: "P-9" }])[0].parent).toEqual({ key: "P-9" });
+    expect(parseJira([{ title: "x", parent: { key: "P-1", title: "T" } }])[0].parent).toEqual({ key: "P-1", title: "T" });
+    expect(parseJira([{ title: "x" }])[0]).not.toHaveProperty("parent");
+  });
+});

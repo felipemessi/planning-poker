@@ -24,6 +24,17 @@ function adfToText(node: unknown): string {
   }
 }
 
+function parseParent(raw: unknown): { key?: string; title?: string } | undefined {
+  if (!raw) return undefined;
+  if (typeof raw === "string") return raw.trim() ? { key: raw.trim() } : undefined;
+  if (typeof raw !== "object") return undefined;
+  const p = raw as Record<string, unknown>;
+  const pf = (p.fields ?? {}) as Record<string, unknown>;
+  const key = typeof p.key === "string" && p.key.trim() ? p.key.trim() : undefined;
+  const title = adfToText(pf.summary ?? p.title ?? p.summary).trim() || undefined;
+  return key || title ? { ...(key ? { key } : {}), ...(title ? { title } : {}) } : undefined;
+}
+
 /**
  * Accepts: Jira search result ({issues:[...]}), a single issue, an array of issues,
  * or simple objects like {title, description}.
@@ -44,7 +55,8 @@ export function parseJira(raw: unknown): Omit<Item, "id" | "status">[] {
     if (!title) continue;
     const description = adfToText(f.description ?? e.description).trim();
     const key = typeof e.key === "string" ? e.key : undefined;
-    out.push({ key, title, description });
+    const parent = parseParent(f.parent ?? e.parent);
+    out.push({ key, title, description, ...(parent ? { parent } : {}) });
   }
   return out;
 }

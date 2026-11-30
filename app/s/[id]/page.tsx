@@ -1,4 +1,5 @@
 "use client";
+import { useParams } from "next/navigation";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import type { View, ViewItem } from "@/lib/types";
 
@@ -161,6 +162,30 @@ function Consolidated({ item, view }: { item: ViewItem; view: View }) {
   );
 }
 
+function Desc({ text, defaultOpen }: { text: string; defaultOpen?: boolean }) {
+  const long = text.length > 240 || text.split("\n").length > 4;
+  const [open, setOpen] = useState(defaultOpen || !long);
+  return (
+    <>
+      <p className={`desc ${open ? "" : "clamp"}`}>{text}</p>
+      {long && (
+        <button className="sm link" onClick={() => setOpen(!open)}>
+          {open ? "▲ Recolher descrição" : "▼ Mostrar descrição completa"}
+        </button>
+      )}
+    </>
+  );
+}
+
+function Parent({ parent }: { parent?: ViewItem["parent"] }) {
+  if (!parent) return null;
+  return (
+    <div className="muted" style={{ marginTop: 2 }}>
+      ↑ Pai: {parent.key && <b>{parent.key}</b>} {parent.title}
+    </div>
+  );
+}
+
 function ItemHead({ item }: { item: ViewItem }) {
   const label = { pending: "Pendente", voting: "Votando", done: "Concluído" }[item.status];
   return (
@@ -170,16 +195,51 @@ function ItemHead({ item }: { item: ViewItem }) {
         {item.key && <b>{item.key}</b>}
         <h3>{item.title}</h3>
       </div>
+      <Parent parent={item.parent} />
     </div>
+  );
+}
+
+/* ---------------- Cartas de votação (participante e agilista-votante) ---------------- */
+function VoteCards({ view, api, round }: { view: View; api: Api; round: NonNullable<View["round"]> }) {
+  const [sel, setSel] = useState<string | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => setSel(null), [round.itemId]);
+  return (
+    <>
+      <div className="cards">
+        {view.scores.map((s) => (
+          <button
+            key={s}
+            className={`poker ${sel === s ? "sel" : ""} ${round.myVote === s ? "mine" : ""}`}
+            onClick={() => setSel(s)}
+          >
+            {s}
+          </button>
+        ))}
+      </div>
+      <div className="row">
+        <button
+          className="pri"
+          disabled={!sel || sel === round.myVote}
+          onClick={async () => {
+            const r = await api({ type: "vote", value: sel });
+            setErr(r.ok ? "" : r.error ?? "");
+          }}
+        >
+          {round.myVote ? "Alterar voto" : "Confirmar voto"}{sel ? ` (${sel})` : ""}
+        </button>
+        {round.myVote && <span className="muted">✓ Voto registrado: <b>{round.myVote}</b> — você pode alterar até o encerramento.</span>}
+      </div>
+      {err && <div className="err">{err}</div>}
+      <p className="muted">{round.votedCount} de {round.total} já votaram.</p>
+    </>
   );
 }
 
 /* ---------------- Participant ---------------- */
 function Participant({ view, api }: { view: View; api: Api }) {
-  const [sel, setSel] = useState<string | null>(null);
-  const [err, setErr] = useState("");
   const round = view.round;
-  useEffect(() => setSel(null), [round?.itemId]);
   const current = round && view.items.find((i) => i.id === round.itemId);
 
   return (
@@ -188,33 +248,9 @@ function Participant({ view, api }: { view: View; api: Api }) {
         <div className="card" style={{ border: "2px solid var(--warn)" }}>
           <span className="badge voting">Votação aberta{round.anonymous ? " · anônima" : ""}</span>
           <h2 style={{ marginTop: 8 }}>{current.key && `${current.key} – `}{current.title}</h2>
-          {current.description && <p className="desc">{current.description}</p>}
-          <div className="cards">
-            {view.scores.map((s) => (
-              <button
-                key={s}
-                className={`poker ${sel === s ? "sel" : ""} ${round.myVote === s ? "mine" : ""}`}
-                onClick={() => setSel(s)}
-              >
-                {s}
-              </button>
-            ))}
-          </div>
-          <div className="row">
-            <button
-              className="pri"
-              disabled={!sel || sel === round.myVote}
-              onClick={async () => {
-                const r = await api({ type: "vote", value: sel });
-                setErr(r.ok ? "" : r.error ?? "");
-              }}
-            >
-              {round.myVote ? "Alterar voto" : "Confirmar voto"}{sel ? ` (${sel})` : ""}
-            </button>
-            {round.myVote && <span className="muted">✓ Voto registrado: <b>{round.myVote}</b> — você pode alterar até o encerramento.</span>}
-          </div>
-          {err && <div className="err">{err}</div>}
-          <p className="muted">{round.votedCount} de {round.total} já votaram.</p>
+          <Parent parent={current.parent} />
+          {current.description && <Desc text={current.description} defaultOpen />}
+          <VoteCards view={view} api={api} round={round} />
         </div>
       )}
       <h2>Backlog (por prioridade)</h2>
@@ -223,7 +259,7 @@ function Participant({ view, api }: { view: View; api: Api }) {
         <div key={it.id} className={`item ${it.status === "voting" ? "voting" : ""}`}>
           <ItemHead item={it} />
           <span className="muted">#{n + 1}</span>
-          {it.description && <p className="desc">{it.description}</p>}
+          {it.description && <Desc text={it.description} />}
           {it.status === "done" && <Consolidated item={it} view={view} />}
         </div>
       ))}
@@ -251,7 +287,10 @@ function Facilitator({ view, api }: { view: View; api: Api }) {
           <div className="card" style={{ border: "2px solid var(--warn)" }}>
             <span className="badge voting">Votação aberta{round.anonymous ? " · anônima" : ""}</span>
             <h2 style={{ marginTop: 8 }}>{current.key && `${current.key} – `}{current.title}</h2>
-            <div className="row between">
+            <Parent parent={current.parent} />
+            {current.description && <Desc text={current.description} />}
+            {view.me && <VoteCards view={view} api={api} round={round} />}
+            <div className="row between" style={{ marginTop: 8 }}>
               <b>{round.votedCount} de {round.total} preencheram</b>
               <div className="row">
                 <button onClick={() => run({ type: "cancelVote" })}>Cancelar</button>
@@ -287,6 +326,7 @@ function Facilitator({ view, api }: { view: View; api: Api }) {
         <ImportJira run={run} />
         <Scores view={view} run={run} />
         <People view={view} run={run} />
+        <Export />
       </div>
     </div>
   );
@@ -296,6 +336,8 @@ function FacItem({ item, n, view, run, anon }: { item: ViewItem; n: number; view
   const [edit, setEdit] = useState(false);
   const [t, setT] = useState(item.title);
   const [d, setD] = useState(item.description);
+  const [pk, setPk] = useState(item.parent?.key ?? "");
+  const [pt, setPt] = useState(item.parent?.title ?? "");
   const r = item.result;
   return (
     <div className={`item ${item.status === "voting" ? "voting" : ""}`}>
@@ -311,11 +353,15 @@ function FacItem({ item, n, view, run, anon }: { item: ViewItem; n: number; view
       {edit ? (
         <>
           <input value={t} onChange={(e) => setT(e.target.value)} style={{ marginTop: 8 }} />
+          <div className="row" style={{ marginTop: 6 }}>
+            <input style={{ flex: 1 }} placeholder="Pai: chave" value={pk} onChange={(e) => setPk(e.target.value)} />
+            <input style={{ flex: 2 }} placeholder="Pai: título" value={pt} onChange={(e) => setPt(e.target.value)} />
+          </div>
           <textarea value={d} onChange={(e) => setD(e.target.value)} style={{ marginTop: 6 }} />
-          <button className="sm pri" onClick={async () => { await run({ type: "updateItem", id: item.id, title: t, description: d }); setEdit(false); }}>Salvar</button>
+          <button className="sm pri" onClick={async () => { await run({ type: "updateItem", id: item.id, title: t, description: d, parentKey: pk, parentTitle: pt }); setEdit(false); }}>Salvar</button>
         </>
       ) : (
-        item.description && <p className="desc">{item.description}</p>
+        item.description && <Desc text={item.description} />
       )}
       {item.status !== "voting" && (
         <div style={{ marginTop: 8 }}>
@@ -355,16 +401,22 @@ function AddItem({ run }: { run: Run }) {
   const [key, setKey] = useState("");
   const [title, setTitle] = useState("");
   const [desc, setDesc] = useState("");
+  const [pk, setPk] = useState("");
+  const [pt, setPt] = useState("");
   return (
     <div className="card">
       <h2>Novo item</h2>
       <input placeholder="Chave (ex.: PROJ-123, opcional)" value={key} onChange={(e) => setKey(e.target.value)} />
       <input placeholder="Título" value={title} onChange={(e) => setTitle(e.target.value)} style={{ marginTop: 6 }} />
+      <div className="row" style={{ marginTop: 6 }}>
+        <input style={{ flex: 1 }} placeholder="Pai: chave (opcional)" value={pk} onChange={(e) => setPk(e.target.value)} />
+        <input style={{ flex: 2 }} placeholder="Pai: título (opcional)" value={pt} onChange={(e) => setPt(e.target.value)} />
+      </div>
       <textarea placeholder="Descrição" value={desc} onChange={(e) => setDesc(e.target.value)} style={{ marginTop: 6 }} />
       <button className="pri" disabled={!title.trim()} style={{ marginTop: 8 }}
         onClick={async () => {
-          const r = await run({ type: "addItem", key, title, description: desc });
-          if (r.ok) { setKey(""); setTitle(""); setDesc(""); }
+          const r = await run({ type: "addItem", key, title, description: desc, parentKey: pk, parentTitle: pt });
+          if (r.ok) { setKey(""); setTitle(""); setDesc(""); setPk(""); setPt(""); }
         }}>Adicionar</button>
     </div>
   );
@@ -408,14 +460,24 @@ function Scores({ view, run }: { view: View; run: Run }) {
 
 function People({ view, run }: { view: View; run: Run }) {
   const [name, setName] = useState("");
+  const [myName, setMyName] = useState("Agilista");
   return (
     <div className="card">
       <h2>Participantes ({view.participants.length})</h2>
+      <div className="row" style={{ marginBottom: 8 }}>
+        <label className="row" style={{ margin: 0 }}>
+          <input type="checkbox" style={{ width: "auto" }} checked={!!view.me}
+            onChange={(e) => run({ type: "setFacilitatorVotes", enabled: e.target.checked, name: myName })} />
+          Eu também voto
+        </label>
+        <input style={{ flex: 1, minWidth: 90 }} value={myName} onChange={(e) => setMyName(e.target.value)}
+          onBlur={() => view.me && run({ type: "setFacilitatorVotes", enabled: true, name: myName })} placeholder="Seu nome" />
+      </div>
       {view.participants.map((p) => (
         <div key={p.id} className="row between" style={{ marginBottom: 4 }}>
-          <span>{p.name} <span className="muted">{p.claimed ? "· conectado" : "· aguardando"}</span></span>
+          <span>{p.name} <span className="muted">{p.id === view.me ? "· agilista (você)" : p.claimed ? "· conectado" : "· aguardando"}</span></span>
           <span className="row">
-            {p.claimed && <button className="sm" title="Liberar o nome para outra pessoa" onClick={() => run({ type: "releaseParticipant", id: p.id })}>liberar</button>}
+            {p.claimed && p.id !== view.me && <button className="sm" title="Liberar o nome para outra pessoa" onClick={() => run({ type: "releaseParticipant", id: p.id })}>liberar</button>}
             <button className="sm danger" onClick={() => run({ type: "removeParticipant", id: p.id })}>✕</button>
           </span>
         </div>
@@ -425,6 +487,43 @@ function People({ view, run }: { view: View; run: Run }) {
           onKeyDown={(e) => { if (e.key === "Enter") { run({ type: "addParticipant", name }); setName(""); } }} />
         <button onClick={() => { run({ type: "addParticipant", name }); setName(""); }}>+</button>
       </div>
+    </div>
+  );
+}
+
+function Export() {
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  const { id } = useParams<{ id: string }>();
+  async function download(mode: "full" | "summary", format: "csv" | "json") {
+    setBusy(`${mode}-${format}`);
+    setErr("");
+    try {
+      const res = await fetch(`/api/sessions/${id}/export?mode=${mode}&format=${format}`, {
+        headers: { "x-facilitator-token": localStorage.getItem(`pp:fac:${id}`) ?? "" },
+      });
+      if (!res.ok) throw new Error((await res.json()).error);
+      const name = /filename="(.+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? `export.${format}`;
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Erro ao exportar");
+    }
+    setBusy("");
+  }
+  const Btn = ({ mode, format }: { mode: "full" | "summary"; format: "csv" | "json" }) => (
+    <button className="sm" disabled={!!busy} onClick={() => download(mode, format)}>{format.toUpperCase()}</button>
+  );
+  return (
+    <div className="card">
+      <h2>Exportar resultados</h2>
+      <div className="row between"><span><b>Resumida</b> <span className="muted">chave + point</span></span><span className="row"><Btn mode="summary" format="csv" /><Btn mode="summary" format="json" /></span></div>
+      <div className="row between" style={{ marginTop: 6 }}><span><b>Completa</b> <span className="muted">card, votos, média…</span></span><span className="row"><Btn mode="full" format="csv" /><Btn mode="full" format="json" /></span></div>
+      {err && <div className="err">{err}</div>}
     </div>
   );
 }

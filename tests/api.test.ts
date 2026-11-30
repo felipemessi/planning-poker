@@ -266,3 +266,127 @@ describe("votação", () => {
     expect(v.items.map((i: any) => i.status)).toEqual(["pending", "voting"]);
   });
 });
+
+describe("parent do card", () => {
+  it("informa e atualiza o parent (manual e via Jira)", async () => {
+    await A({ type: "addItem", title: "Filho", parentKey: "E-1", parentTitle: "Épico" }, fac);
+    await A({ type: "importJira", json: { issues: [{ key: "J-2", fields: { summary: "S", parent: { key: "E-2", fields: { summary: "Outro" } } } }] } }, fac);
+    let v = await V(fac);
+    expect(v.items[0].parent).toEqual({ key: "E-1", title: "Épico" });
+    expect(v.items[1].parent).toEqual({ key: "E-2", title: "Outro" });
+    await A({ type: "updateItem", id: v.items[0].id, parentKey: "", parentTitle: "" }, fac);
+    v = await V(fac);
+    expect(v.items[0]).not.toHaveProperty("parent");
+  });
+  it("sem parent informado o campo não aparece", async () => {
+    await A({ type: "addItem", title: "Solto" }, fac);
+    expect((await V(fac)).items[0]).not.toHaveProperty("parent");
+  });
+});
+
+describe("agilista também vota", () => {
+  it("entra na contagem, vota, e participantes não veem o voto dele", async () => {
+    await A({ type: "addItem", title: "I" }, fac);
+    const itemId = (await V(fac)).items[0].id;
+    expect((await V(fac)).me).toBeUndefined();
+    await A({ type: "setFacilitatorVotes", enabled: true, name: "Chefe" }, fac);
+    let v = await V(fac);
+    expect(v.me).toBeDefined();
+    expect(v.participants.find((p: any) => p.id === v.me).name).toBe("Chefe");
+    await A({ type: "startVote", itemId, anonymous: false }, fac);
+    const ana = await claim("Ana");
+    await A({ type: "vote", value: "5" }, fac);
+    await A({ type: "vote", value: "3" }, ana);
+    v = await V(fac);
+    expect(v.round).toMatchObject({ votedCount: 2, total: 4, myVote: "5" });
+    await A({ type: "closeVote" }, fac);
+    const r = (await V(fac)).items[0].result;
+    expect(r).toMatchObject({ average: 4, median: 4, myVote: "5" });
+    expect(r.votes).toEqual(expect.arrayContaining([{ name: "Chefe", value: "5" }]));
+  });
+  it("o nome do agilista não pode ser assumido por convidado; desligar remove o voto", async () => {
+    await A({ type: "setFacilitatorVotes", enabled: true }, fac);
+    const v = await V(fac);
+    expect((await A({ type: "claim", participantId: v.me })).status).toBe(409);
+    await A({ type: "addItem", title: "I" }, fac);
+    await A({ type: "startVote", itemId: (await V(fac)).items[0].id }, fac);
+    await A({ type: "vote", value: "1" }, fac);
+    await A({ type: "setFacilitatorVotes", enabled: false }, fac);
+    const after = await V(fac);
+    expect(after.me).toBeUndefined();
+    expect(after.round.votedCount).toBe(0);
+    expect(after.participants).toHaveLength(3);
+  });
+  it("sem opt-in o agilista não consegue votar", async () => {
+    await A({ type: "addItem", title: "I" }, fac);
+    await A({ type: "startVote", itemId: (await V(fac)).items[0].id }, fac);
+    expect((await A({ type: "vote", value: "1" }, fac)).status).toBe(403);
+  });
+});
+
+describe("exportação", () => {
+  const exportUrl = (qs: string, headers: Record<string, string> = fac) =>
+    import("@/app/api/sessions/[id]/export/route").then(({ GET }) =>
+      GET(new Request(`http://x/?${qs}`, { headers }), ctx(id)),
+    );
+
+  async function seed() {
+    await A({ type: "addItem", key: "K-1", title: "Com, vírgula", description: 'Diz "oi"\nlinha 2', parentKey: "E-1", parentTitle: "Épico" }, fac);
+    await A({ type: "addItem", title: "Sem chave" }, fac);
+    const [a] = (await V(fac)).items;
+    await A({ type: "startVote", itemId: a.id, anonymous: false }, fac);
+    const ana = await claim("Ana");
+    const bia = await claim("Bia");
+    await A({ type: "vote", value: "2" }, ana);
+    await A({ type: "vote", value: "5" }, bia);
+    await A({ type: "closeVote" }, fac);
+    await A({ type: "setEstimate", id: a.id, value: "3" }, fac);
+  }
+
+  it("só o agilista exporta; exige senha/cookie", async () => {
+    expect((await exportUrl("mode=summary", {})).status).toBe(403);
+    fc.jar.clear();
+    expect((await exportUrl("mode=summary")).status).toBe(401);
+  });
+  it("resumida CSV: chave e point (cai para o título quando não há chave)", async () => {
+    await seed();
+    const r = await exportUrl("mode=summary&format=csv");
+    expect(r.headers.get("content-disposition")).toContain(".csv");
+    const lines = (await r.text()).replace("﻿", "").split("\r\n");
+    expect(lines).toEqual(["key,point", "K-1,3", "Sem chave,"]);
+  });
+  it("resumida JSON", async () => {
+    await seed();
+    expect(await (await exportUrl("mode=summary&format=json")).json()).toEqual([
+      { key: "K-1", point: "3" },
+      { key: "Sem chave", point: "" },
+    ]);
+  });
+  it("completa JSON: todas as infos do card, votos, média e mediana", async () => {
+    await seed();
+    const j = await (await exportUrl("mode=full&format=json")).json();
+    expect(j[0]).toMatchObject({
+      key: "K-1", title: "Com, vírgula", description: 'Diz "oi"\nlinha 2',
+      parent_key: "E-1", parent_title: "Épico", status: "done", estimate: "3", average: 3.5, median: 3.5, anonymous: false,
+    });
+    expect(j[0].votes).toEqual(expect.arrayContaining([{ participant: "Ana", value: "2" }, { participant: "Bia", value: "5" }]));
+    expect(j[1]).toMatchObject({ status: "pending", votes: [] });
+  });
+  it("completa CSV escapa vírgulas, aspas e quebras de linha", async () => {
+    await seed();
+    const csv = await (await exportUrl("mode=full&format=csv")).text();
+    expect(csv).toContain('"Com, vírgula"');
+    expect(csv).toContain('"Diz ""oi""\nlinha 2"');
+    expect(csv).toContain("Ana=2; Bia=5");
+  });
+  it("votação anônima não vaza nomes na exportação", async () => {
+    await A({ type: "addItem", key: "K-9", title: "Anon" }, fac);
+    await A({ type: "startVote", itemId: (await V(fac)).items[0].id, anonymous: true }, fac);
+    await A({ type: "vote", value: "2" }, await claim("Ana"));
+    await A({ type: "closeVote" }, fac);
+    const csv = await (await exportUrl("mode=full&format=csv")).text();
+    expect(csv).not.toContain("Ana");
+    const j = await (await exportUrl("mode=full&format=json")).json();
+    expect(j[0].votes).toEqual([{ participant: null, value: "2" }]);
+  });
+});
