@@ -133,6 +133,7 @@ function apply(
             title,
             description: String(b.description ?? "").trim(),
             ...parentOf(b),
+            ...(String(b.type_ ?? "").trim() ? { type: String(b.type_).trim() } : {}),
             status: "pending",
           });
           break;
@@ -155,6 +156,7 @@ function apply(
           if (typeof b.title === "string" && b.title.trim()) it.title = b.title.trim();
           if (typeof b.description === "string") it.description = b.description;
           if (typeof b.key === "string") it.key = b.key.trim() || undefined;
+          if (typeof b.type_ === "string") it.type = b.type_.trim() || undefined;
           if ("parentKey" in b || "parentTitle" in b) it.parent = parentOf(b).parent;
           break;
         }
@@ -192,6 +194,25 @@ function apply(
             if (it) it.status = "pending";
             s.round = null;
           }
+          break;
+        }
+        case "setPlan": {
+          const plan = (s.plan ??= { capacity: null, selected: [], concluded: false });
+          if ("capacity" in b) {
+            const c = b.capacity === null || b.capacity === "" ? null : Number(b.capacity);
+            if (c !== null && (!Number.isFinite(c) || c < 0)) fail("Limite de pontos inválido");
+            plan.capacity = c;
+          }
+          if (Array.isArray(b.selected)) {
+            const ids = new Set(s.items.map((i) => i.id));
+            plan.selected = [...new Set((b.selected as string[]).filter((x) => ids.has(x)))];
+          }
+          break;
+        }
+        case "concludeVoting": {
+          const plan = (s.plan ??= { capacity: null, selected: [], concluded: false });
+          if (b.value && s.round) fail("Encerre a votação aberta antes de concluir");
+          plan.concluded = !!b.value;
           break;
         }
         case "setEstimate": {

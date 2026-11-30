@@ -35,3 +35,7 @@ button.danger{color:var(--danger)}button.sm{padding:3px 8px;font-size:13px}
 .tag{display:flex;gap:6px;flex-wrap:wrap}
 .desc.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 button.link{border:none;background:none;color:var(--pri);padding:2px 0}
+.toolbar{margin:8px 0 12px;gap:16px}.toolbar select{width:auto;padding:4px 8px}
+h3.group{margin:16px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+.plan-item{display:flex;gap:10px;align-items:flex-start}.plan-item input[type=checkbox]{width:20px;height:20px;margin-top:3px}
+.progress.over>div{background:var(--danger)}

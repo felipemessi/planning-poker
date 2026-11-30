@@ -40,3 +40,29 @@ describe("parent", () => {
     expect(parseJira([{ title: "x" }])[0]).not.toHaveProperty("parent");
   });
 });
+
+describe("JSON aninhado (export de sprints)", () => {
+  it("encontra issues em qualquer nível e remove duplicadas", () => {
+    const issue = (key: string) => ({ key, fields: { summary: key, description: null } });
+    const r = parseJira({
+      current_sprint: { sprint: { id: 1 }, result: { issues: [issue("A-1"), issue("A-2")] } },
+      sprints_24_25: { sprints: [{ id: 2 }], result: { issues: [issue("A-2"), issue("A-3")] } },
+    });
+    expect(r.map((i) => i.key)).toEqual(["A-1", "A-2", "A-3"]);
+  });
+  it("importa o output.json real, se existir", async () => {
+    const fs = await import("fs");
+    if (!fs.existsSync("output.json")) return;
+    const r = parseJira(JSON.parse(fs.readFileSync("output.json", "utf8")));
+    expect(r.length).toBeGreaterThan(0);
+    expect(r.every((i) => i.title)).toBe(true);
+  });
+});
+
+describe("tipo do item", () => {
+  it("extrai issuetype.name", () => {
+    expect(parseJira({ issues: [{ key: "A-1", fields: { summary: "x", issuetype: { name: "Bug" } } }] })[0].type).toBe("Bug");
+    expect(parseJira([{ title: "x", type: "Story" }])[0].type).toBe("Story");
+    expect(parseJira([{ title: "x" }])[0]).not.toHaveProperty("type");
+  });
+});

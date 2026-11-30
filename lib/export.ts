@@ -4,7 +4,7 @@ export type ExportMode = "full" | "summary";
 export type ExportFormat = "csv" | "json";
 
 const SUMMARY_COLS = ["key", "point"];
-const FULL_COLS = ["key", "title", "description", "parent_key", "parent_title", "status", "estimate", "average", "median", "anonymous", "votes", "closed_at"];
+const FULL_COLS = ["key", "type", "title", "description", "parent_key", "parent_title", "status", "estimate", "in_sprint", "average", "median", "anonymous", "votes", "closed_at"];
 
 type Row = Record<string, string | number | boolean | null>;
 
@@ -22,12 +22,14 @@ function fullRows(s: Session): Row[] {
       : [];
     return {
       key: i.key ?? "",
+      type: i.type ?? "",
       title: i.title,
       description: i.description,
       parent_key: i.parent?.key ?? "",
       parent_title: i.parent?.title ?? "",
       status: i.status,
       estimate: i.estimate ?? "",
+      in_sprint: s.plan?.selected.includes(i.id) ? "sim" : "não",
       average: r?.average ?? null,
       median: r?.median ?? null,
       anonymous: r ? r.anonymous : null,

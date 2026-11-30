@@ -13,6 +13,7 @@ export interface Item {
   key?: string;
   title: string;
   description: string;
+  type?: string; // tipo do item (Story, Bug, Task…)
   parent?: { key?: string; title?: string };
   status: ItemStatus;
   estimate?: string;
@@ -31,6 +32,12 @@ export interface Round {
   votes: Record<string, string>;
 }
 
+export interface Plan {
+  capacity: number | null; // limite de pontos do time
+  selected: string[]; // ids dos itens que entram na sprint
+  concluded: boolean; // agilista concluiu as votações
+}
+
 export interface Session {
   id: string;
   name: string;
@@ -38,6 +45,7 @@ export interface Session {
   passwordHash: string;
   /** participant id of the facilitator when they also vote */
   facilitatorPid?: string;
+  plan?: Plan;
   scores: string[];
   items: Item[];
   participants: Participant[];
@@ -71,6 +79,7 @@ export interface View {
   scores: string[];
   items: ViewItem[];
   participants: ViewParticipant[];
+  plan: { capacity: number | null; selected: string[]; concluded: boolean; ready: boolean };
   round: null | {
     itemId: string;
     anonymous: boolean;

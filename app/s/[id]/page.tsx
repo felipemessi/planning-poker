@@ -1,60 +1,14 @@
 "use client";
 import { useParams } from "next/navigation";
-import { use, useCallback, useEffect, useRef, useState } from "react";
+import { use, useEffect, useState } from "react";
+import Link from "next/link";
+import { useSession, type Api } from "@/lib/useSession";
+import { Backlog } from "@/components/Backlog";
 import type { View, ViewItem } from "@/lib/types";
-
-type Api = (body: Record<string, unknown>) => Promise<{ ok: boolean; error?: string; data?: any }>;
 
 export default function SessionPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const [view, setView] = useState<View | null>(null);
-  const [notFound, setNotFound] = useState(false);
-  const [locked, setLocked] = useState(false);
-  const tokens = useRef<{ fac: string | null; part: string | null }>({ fac: null, part: null });
-
-  const headers = useCallback(() => {
-    const h: Record<string, string> = {};
-    if (tokens.current.fac) h["x-facilitator-token"] = tokens.current.fac;
-    if (tokens.current.part) h["x-participant-token"] = tokens.current.part;
-    return h;
-  }, []);
-
-  const refresh = useCallback(async () => {
-    const res = await fetch(`/api/sessions/${id}`, { headers: headers(), cache: "no-store" });
-    if (res.status === 404) return setNotFound(true);
-    if (res.status === 401) return setLocked(true);
-    if (res.ok) {
-      setLocked(false);
-      setView(await res.json());
-    }
-  }, [id, headers]);
-
-  useEffect(() => {
-    try {
-      tokens.current.fac = localStorage.getItem(`pp:fac:${id}`);
-      tokens.current.part = localStorage.getItem(`pp:part:${id}`);
-    } catch {}
-    refresh();
-    const t = setInterval(refresh, 1500);
-    return () => clearInterval(t);
-  }, [id, refresh]);
-
-  const api: Api = async (body) => {
-    const res = await fetch(`/api/sessions/${id}/action`, {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify(body),
-    });
-    const j = await res.json();
-    if (res.status === 401) setLocked(true);
-    if (!res.ok) return { ok: false, error: j.error };
-    if (j.participantToken) {
-      tokens.current.part = j.participantToken;
-      localStorage.setItem(`pp:part:${id}`, j.participantToken);
-    }
-    setView(j.view);
-    return { ok: true, data: j };
-  };
+  const { view, api, notFound, locked, refresh } = useSession(id);
 
   if (notFound) return <div className="wrap"><h1>Sessão não encontrada ou expirada</h1><a href="/">Criar nova sessão</a></div>;
   if (locked) return <Unlock id={id} onDone={refresh} />;
@@ -63,9 +17,32 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
   return (
     <div className="wrap">
       <Header view={view} />
+      {view.role !== "guest" && <PlanBar view={view} api={api} id={id} />}
       {view.role === "facilitator" && <Facilitator view={view} api={api} />}
       {view.role === "participant" && <Participant view={view} api={api} />}
       {view.role === "guest" && <Join view={view} api={api} />}
+    </div>
+  );
+}
+
+function PlanBar({ view, api, id }: { view: View; api: Api; id: string }) {
+  const fac = view.role === "facilitator";
+  const { ready, concluded } = view.plan;
+  if (!ready && !(fac && view.items.length > 0 && !view.round)) return null;
+  return (
+    <div className="card row between" style={{ background: "color-mix(in srgb,var(--ok) 12%,var(--card))" }}>
+      <span>
+        {ready
+          ? concluded ? "Votações concluídas pelo agilista." : "Todos os itens foram votados."
+          : "Quer encerrar as votações e montar a sprint?"}
+      </span>
+      <span className="row">
+        {ready && <Link href={`/s/${id}/plan`}><button className="pri">📋 Planejar sprint</button></Link>}
+        {fac && !concluded && !view.round && (
+          <button onClick={() => api({ type: "concludeVoting", value: true })}>Concluir votações</button>
+        )}
+        {fac && concluded && <button className="sm" onClick={() => api({ type: "concludeVoting", value: false })}>Reabrir votações</button>}
+      </span>
     </div>
   );
 }
@@ -193,6 +170,7 @@ function ItemHead({ item }: { item: ViewItem }) {
       <div className="row">
         <span className={`badge ${item.status}`}>{label}</span>
         {item.key && <b>{item.key}</b>}
+        {item.type && <span className="badge">{item.type}</span>}
         <h3>{item.title}</h3>
       </div>
       <Parent parent={item.parent} />
@@ -254,15 +232,18 @@ function Participant({ view, api }: { view: View; api: Api }) {
         </div>
       )}
       <h2>Backlog (por prioridade)</h2>
-      {view.items.length === 0 && <p className="muted">Nenhum item ainda.</p>}
-      {view.items.map((it, n) => (
-        <div key={it.id} className={`item ${it.status === "voting" ? "voting" : ""}`}>
-          <ItemHead item={it} />
-          <span className="muted">#{n + 1}</span>
-          {it.description && <Desc text={it.description} />}
-          {it.status === "done" && <Consolidated item={it} view={view} />}
-        </div>
-      ))}
+      <Backlog
+        items={view.items}
+        empty={<p className="muted">Nenhum item ainda.</p>}
+        render={(it, n) => (
+          <div className={`item ${it.status === "voting" ? "voting" : ""}`}>
+            <ItemHead item={it} />
+            <span className="muted">#{n + 1}</span>
+            {it.description && <Desc text={it.description} />}
+            {it.status === "done" && <Consolidated item={it} view={view} />}
+          </div>
+        )}
+      />
     </>
   );
 }
@@ -315,10 +296,11 @@ function Facilitator({ view, api }: { view: View; api: Api }) {
             Próxima votação anônima
           </label>
         </div>
-        {view.items.length === 0 && <p className="muted">Adicione itens manualmente ou importe um JSON do Jira ao lado →</p>}
-        {view.items.map((it, n) => (
-          <FacItem key={it.id} item={it} n={n} view={view} run={run} anon={anon} />
-        ))}
+        <Backlog
+          items={view.items}
+          empty={<p className="muted">Adicione itens manualmente ou importe um JSON do Jira ao lado →</p>}
+          render={(it, n, canMove) => <FacItem item={it} n={n} view={view} run={run} anon={anon} canMove={canMove} />}
+        />
       </div>
 
       <div>
@@ -332,20 +314,21 @@ function Facilitator({ view, api }: { view: View; api: Api }) {
   );
 }
 
-function FacItem({ item, n, view, run, anon }: { item: ViewItem; n: number; view: View; run: (b: Record<string, unknown>) => Promise<unknown>; anon: boolean }) {
+function FacItem({ item, n, view, run, anon, canMove }: { item: ViewItem; n: number; view: View; run: (b: Record<string, unknown>) => Promise<unknown>; anon: boolean; canMove: boolean }) {
   const [edit, setEdit] = useState(false);
   const [t, setT] = useState(item.title);
   const [d, setD] = useState(item.description);
   const [pk, setPk] = useState(item.parent?.key ?? "");
   const [pt, setPt] = useState(item.parent?.title ?? "");
+  const [ty, setTy] = useState(item.type ?? "");
   const r = item.result;
   return (
     <div className={`item ${item.status === "voting" ? "voting" : ""}`}>
       <div className="row between">
         <ItemHead item={item} />
         <div className="row">
-          <button className="sm" onClick={() => run({ type: "moveItem", id: item.id, dir: "up" })} disabled={n === 0}>↑</button>
-          <button className="sm" onClick={() => run({ type: "moveItem", id: item.id, dir: "down" })} disabled={n === view.items.length - 1}>↓</button>
+          <button className="sm" onClick={() => run({ type: "moveItem", id: item.id, dir: "up" })} disabled={!canMove || n === 0}>↑</button>
+          <button className="sm" onClick={() => run({ type: "moveItem", id: item.id, dir: "down" })} disabled={!canMove || n === view.items.length - 1}>↓</button>
           <button className="sm" onClick={() => setEdit(!edit)}>✎</button>
           <button className="sm danger" onClick={() => confirm("Remover item?") && run({ type: "removeItem", id: item.id })}>✕</button>
         </div>
@@ -353,6 +336,7 @@ function FacItem({ item, n, view, run, anon }: { item: ViewItem; n: number; view
       {edit ? (
         <>
           <input value={t} onChange={(e) => setT(e.target.value)} style={{ marginTop: 8 }} />
+          <input placeholder="Tipo" value={ty} onChange={(e) => setTy(e.target.value)} style={{ marginTop: 6 }} />
           <div className="row" style={{ marginTop: 6 }}>
             <input style={{ flex: 1 }} placeholder="Pai: chave" value={pk} onChange={(e) => setPk(e.target.value)} />
             <input style={{ flex: 2 }} placeholder="Pai: título" value={pt} onChange={(e) => setPt(e.target.value)} />
@@ -403,11 +387,13 @@ function AddItem({ run }: { run: Run }) {
   const [desc, setDesc] = useState("");
   const [pk, setPk] = useState("");
   const [pt, setPt] = useState("");
+  const [ty, setTy] = useState("");
   return (
     <div className="card">
       <h2>Novo item</h2>
       <input placeholder="Chave (ex.: PROJ-123, opcional)" value={key} onChange={(e) => setKey(e.target.value)} />
       <input placeholder="Título" value={title} onChange={(e) => setTitle(e.target.value)} style={{ marginTop: 6 }} />
+      <input placeholder="Tipo (Story, Bug… opcional)" value={ty} onChange={(e) => setTy(e.target.value)} style={{ marginTop: 6 }} />
       <div className="row" style={{ marginTop: 6 }}>
         <input style={{ flex: 1 }} placeholder="Pai: chave (opcional)" value={pk} onChange={(e) => setPk(e.target.value)} />
         <input style={{ flex: 2 }} placeholder="Pai: título (opcional)" value={pt} onChange={(e) => setPt(e.target.value)} />
@@ -415,8 +401,8 @@ function AddItem({ run }: { run: Run }) {
       <textarea placeholder="Descrição" value={desc} onChange={(e) => setDesc(e.target.value)} style={{ marginTop: 6 }} />
       <button className="pri" disabled={!title.trim()} style={{ marginTop: 8 }}
         onClick={async () => {
-          const r = await run({ type: "addItem", key, title, description: desc, parentKey: pk, parentTitle: pt });
-          if (r.ok) { setKey(""); setTitle(""); setDesc(""); setPk(""); setPt(""); }
+          const r = await run({ type: "addItem", key, title, description: desc, parentKey: pk, parentTitle: pt, type_: ty });
+          if (r.ok) { setKey(""); setTitle(""); setDesc(""); setPk(""); setPt(""); setTy(""); }
         }}>Adicionar</button>
     </div>
   );

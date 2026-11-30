@@ -120,6 +120,13 @@ export function toView(s: Session, facToken?: string | null, partToken?: string 
       // who has voted is only shown to the facilitator on non-anonymous rounds
       voted: isFac && r && !r.anonymous ? p.id in r.votes : undefined,
     })),
+    plan: {
+      capacity: s.plan?.capacity ?? null,
+      selected: (s.plan?.selected ?? []).filter((id) => s.items.some((i) => i.id === id)),
+      concluded: !!s.plan?.concluded,
+      // pronta quando todos os itens foram votados ou o agilista concluiu
+      ready: !!s.plan?.concluded || (s.items.length > 0 && s.items.every((i) => i.status === "done")),
+    },
     round: r && {
       itemId: r.itemId,
       anonymous: r.anonymous,

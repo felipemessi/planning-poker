@@ -390,3 +390,69 @@ describe("exportação", () => {
     expect(j[0].votes).toEqual([{ participant: null, value: "2" }]);
   });
 });
+
+describe("tipo do card", () => {
+  it("define o tipo ao criar/editar e na exportação completa", async () => {
+    await A({ type: "addItem", title: "Bug feio", type_: "Bug" }, fac);
+    let v = await V(fac);
+    expect(v.items[0].type).toBe("Bug");
+    await A({ type: "updateItem", id: v.items[0].id, type_: "Story" }, fac);
+    expect((await V(fac)).items[0].type).toBe("Story");
+    const { GET } = await import("@/app/api/sessions/[id]/export/route");
+    const j = await (await GET(new Request("http://x/?mode=full&format=json", { headers: fac }), ctx(id))).json();
+    expect(j[0].type).toBe("Story");
+  });
+});
+
+describe("planejamento da sprint", () => {
+  const items3 = async () => {
+    for (const t of ["A", "B", "C"]) await A({ type: "addItem", title: t }, fac);
+    return (await V(fac)).items;
+  };
+  it("não está pronto até todos votarem ou o agilista concluir", async () => {
+    const [a] = await items3();
+    expect((await V(fac)).plan).toMatchObject({ ready: false, concluded: false, capacity: null, selected: [] });
+    await A({ type: "concludeVoting", value: true }, fac);
+    expect((await V(fac)).plan).toMatchObject({ ready: true, concluded: true });
+    await A({ type: "concludeVoting", value: false }, fac);
+    expect((await V(fac)).plan.ready).toBe(false);
+    for (const i of (await V(fac)).items) {
+      await A({ type: "startVote", itemId: i.id }, fac);
+      await A({ type: "vote", value: "1" }, await claim("Ana").catch(() => ({}) as any)).catch(() => {});
+      await A({ type: "closeVote" }, fac);
+    }
+    expect((await V(fac)).plan.ready).toBe(true);
+    expect(a).toBeDefined();
+  });
+  it("não conclui com votação aberta", async () => {
+    const [a] = await items3();
+    await A({ type: "startVote", itemId: a.id }, fac);
+    expect((await A({ type: "concludeVoting", value: true }, fac)).status).toBe(400);
+  });
+  it("agilista define limite e seleção; participante vê mas não altera", async () => {
+    const [a, b] = await items3();
+    expect((await A({ type: "setPlan", capacity: 20, selected: [a.id] }, fac)).status).toBe(200);
+    const ana = await claim("Ana");
+    const v = await V({ "x-participant-token": ana["x-participant-token"] });
+    expect(v.plan).toMatchObject({ capacity: 20, selected: [a.id] });
+    expect((await A({ type: "setPlan", selected: [b.id] }, ana)).status).toBe(403);
+    expect((await A({ type: "concludeVoting", value: true }, ana)).status).toBe(403);
+  });
+  it("valida limite e ignora ids inexistentes; remover item limpa da seleção", async () => {
+    const [a, b] = await items3();
+    expect((await A({ type: "setPlan", capacity: -1 }, fac)).status).toBe(400);
+    expect((await A({ type: "setPlan", capacity: "abc" }, fac)).status).toBe(400);
+    await A({ type: "setPlan", selected: [a.id, b.id, "fantasma"] }, fac);
+    await A({ type: "removeItem", id: b.id }, fac);
+    expect((await V(fac)).plan.selected).toEqual([a.id]);
+    await A({ type: "setPlan", capacity: null }, fac);
+    expect((await V(fac)).plan.capacity).toBeNull();
+  });
+  it("exportação completa marca in_sprint", async () => {
+    const [a] = await items3();
+    await A({ type: "setPlan", selected: [a.id] }, fac);
+    const { GET } = await import("@/app/api/sessions/[id]/export/route");
+    const j = await (await GET(new Request("http://x/?mode=full&format=json", { headers: fac }), ctx(id))).json();
+    expect(j.map((x: any) => x.in_sprint)).toEqual(["sim", "não", "não"]);
+  });
+});
